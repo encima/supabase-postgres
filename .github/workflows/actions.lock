@@ -102,6 +102,7 @@ workflows:
         - 'aws-actions/configure-aws-credentials@v6.3.0'
     '.github/workflows/runner-probe.yml':
         - 'actions/checkout@v7.0.1'
+        - 'aws-actions/configure-aws-credentials@v6.3.0'
     '.github/workflows/testinfra-ami-build.yml':
         - 'actions/checkout@v7.0.1'
         - 'actions/download-artifact@v8.0.2'

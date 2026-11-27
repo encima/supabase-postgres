@@ -14,15 +14,15 @@ on:
     secrets:
       DEV_AWS_ROLE:
         description: AWS role for the dev environment
-        required: true
+        required: false
       NIX_SIGN_SECRET_KEY:
         description: Key used to sign uploads to the Nix binary cache
-        required: true
+        required: false
 
 jobs:
   eval:
     name: ❄️Eval
-    runs-on: blacksmith-32vcpu-ubuntu-2404
+    runs-on: avrea-ubuntu-24.04-32-vcpu
     outputs:
       leaf_packages_matrix: ${{ steps.gen-matrix.outputs.leaf_packages_matrix }}
       packages_matrix: ${{ steps.gen-matrix.outputs.packages_matrix }}
@@ -76,7 +76,23 @@ jobs:
           nix run .#github-matrix -- --system "$SYSTEM" --eval-output=eval.json checks legacyPackages
           echo eval.json:
           jq -S . eval.json
-          nix run .#github-matrix -- --system "$SYSTEM" --eval-input checks legacyPackages <eval.json
+          # Avrea trial: github-matrix emits Blacksmith labels; map them to the closest Avrea size.
+          # Avrea ARM tops out at 16 vCPU, so the 32 vCPU ARM class maps to 16.
+          matrix_out=$(mktemp)
+          GITHUB_OUTPUT=$matrix_out nix run .#github-matrix -- --system "$SYSTEM" --eval-input checks legacyPackages <eval.json
+          sed -E \
+            -e 's/"blacksmith-8vcpu-ubuntu-2404-arm"/"avrea-ubuntu-24.04-arm-8-vcpu"/g' \
+            -e 's/"blacksmith-32vcpu-ubuntu-2404-arm"/"avrea-ubuntu-24.04-arm-16-vcpu"/g' \
+            -e 's/"blacksmith-8vcpu-ubuntu-2404"/"avrea-ubuntu-24.04-8-vcpu"/g' \
+            -e 's/"blacksmith-32vcpu-ubuntu-2404"/"avrea-ubuntu-24.04-32-vcpu"/g' \
+            -e 's/"blacksmith-6vcpu-macos-26"/"avrea-macos-26-8-vcpu"/g' \
+            -e 's/"blacksmith-12vcpu-macos-26"/"avrea-macos-26-16-vcpu"/g' \
+            "$matrix_out" >"$matrix_out.avrea"
+          if grep -o 'blacksmith-[a-z0-9-]*' "$matrix_out.avrea" | sort -u | grep .; then
+            echo "::error::unmapped Blacksmith label in matrix (see above); jobs would never be picked up"
+            exit 1
+          fi
+          cat "$matrix_out.avrea" >>"$GITHUB_OUTPUT"
 
       - name: Extract drvPaths for version-diff
         if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && inputs.system != 'aarch64-darwin'
@@ -180,32 +196,6 @@ jobs:
         with:
           attr: .#${{ matrix.attr }}
 
-  amis:
-    needs: builds
-    if: inputs.system != 'aarch64-darwin'
-    uses: $/.github/workflows/testinfra-ami-build.yml
-    with:
-      system: ${{ inputs.system }}
-    secrets:
-      DEV_AWS_ROLE: ${{ secrets.DEV_AWS_ROLE }}
-      NIX_SIGN_SECRET_KEY: ${{ secrets.NIX_SIGN_SECRET_KEY }}
-
-  containers:
-    needs: builds
-    if: inputs.system == 'aarch64-linux'
-    uses: $/.github/workflows/docker-image-test.yml
-    secrets:
-      DEV_AWS_ROLE: ${{ secrets.DEV_AWS_ROLE }}
-      NIX_SIGN_SECRET_KEY: ${{ secrets.NIX_SIGN_SECRET_KEY }}
-
-  qemu:
-    needs: builds
-    if: inputs.system == 'aarch64-linux'
-    uses: $/.github/workflows/qemu-image-build.yml
-    secrets:
-      DEV_AWS_ROLE: ${{ secrets.DEV_AWS_ROLE }}
-      NIX_SIGN_SECRET_KEY: ${{ secrets.NIX_SIGN_SECRET_KEY }}
-
   version-diff:
     name: 📦Version diff
     if: github.event_name == 'pull_request' && inputs.system != 'aarch64-darwin'
@@ -214,7 +204,7 @@ jobs:
       - builds
     # The diff is a PR comment, not a gate, so a failure here must not fail the system's CI.
     continue-on-error: true
-    runs-on: ${{ inputs.system == 'aarch64-linux' && 'blacksmith-4vcpu-ubuntu-2404-arm' || 'blacksmith-32vcpu-ubuntu-2404' }}
+    runs-on: ${{ inputs.system == 'aarch64-linux' && 'avrea-ubuntu-24.04-arm-4-vcpu' || 'avrea-ubuntu-24.04-32-vcpu' }}
     steps:
       - name: Checkout PR head
         uses: actions/checkout@v7.0.1

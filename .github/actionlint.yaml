@@ -5,6 +5,14 @@ paths: # https://github.com/rhysd/actionlint/issues/711
       - 'specifying action "\$/\.github/actions/[a-z0-9-]+" in invalid format'
 self-hosted-runner:
   labels:
+    - avrea-macos-26-8-vcpu
+    - avrea-macos-26-16-vcpu
+    - avrea-ubuntu-24.04-2-vcpu
+    - avrea-ubuntu-24.04-8-vcpu
+    - avrea-ubuntu-24.04-32-vcpu
+    - avrea-ubuntu-24.04-arm-4-vcpu
+    - avrea-ubuntu-24.04-arm-8-vcpu
+    - avrea-ubuntu-24.04-arm-16-vcpu
     - aarch64-darwin
     - aarch64-linux
     - arm-native-runner

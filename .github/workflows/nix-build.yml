@@ -54,7 +54,7 @@ jobs:
     # not sure what GH's thinking is there that skipped == passed for the branch protection rule...
     # insert Mr Incredible meme -> pass is pass, skipped is not passed, PR should not merge
     if: always()
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: avrea-ubuntu-24.04-2-vcpu
     needs:
       - aarch64-darwin
       - aarch64-linux
@@ -72,7 +72,7 @@ jobs:
     needs:
       - x86_64-linux
       - aarch64-linux
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    runs-on: avrea-ubuntu-24.04-2-vcpu
     permissions:
       pull-requests: write
     steps:
