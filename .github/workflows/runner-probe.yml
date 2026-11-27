@@ -1,0 +1,104 @@
+name: Runner probe
+
+# Records what each runner class gives us: CPU, memory, disk, KVM, the Nix
+# settings the provider injects, and how long substituting a full PG 17
+# closure from the S3 binary cache takes.
+# The same file runs on Avrea (fork) and Blacksmith (supabase/postgres).
+
+on:
+  push:
+    branches:
+      - avrea-trial
+    paths:
+      - .github/workflows/runner-probe.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: ${{ fromJSON(github.repository_owner == 'supabase' && '["blacksmith-8vcpu-ubuntu-2404","blacksmith-32vcpu-ubuntu-2404","blacksmith-8vcpu-ubuntu-2404-arm","blacksmith-32vcpu-ubuntu-2404-arm","blacksmith-6vcpu-macos-26"]' || '["avrea-ubuntu-24.04-8-vcpu","avrea-ubuntu-24.04-32-vcpu","avrea-ubuntu-24.04-arm-8-vcpu","avrea-ubuntu-24.04-arm-16-vcpu","avrea-macos-26-8-vcpu"]') }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - name: Hardware
+        run: |
+          uname -a
+          if [[ $(uname) == Linux ]]; then
+            echo "nproc: $(nproc)"
+            free -g
+            lscpu | grep -E 'Model name|^CPU\(s\)|Thread|Core|Socket|Virtualization|Hypervisor' || true
+            grep PRETTY_NAME /etc/os-release
+          else
+            sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
+            sw_vers
+          fi
+          df -h / "$HOME" /tmp 2>/dev/null || df -h
+
+      - name: KVM
+        run: |
+          if [[ -e /dev/kvm ]]; then ls -l /dev/kvm; else echo "NO /dev/kvm"; fi
+          if [[ -r /proc/cpuinfo ]]; then
+            echo "cpu flags vmx/svm count: $(grep -cE ' (vmx|svm) ' /proc/cpuinfo || true)"
+          fi
+
+      - name: Provider Nix/cache environment (redacted)
+        run: |
+          redact() {
+            sed -E \
+              -e 's#(://)[^/@[:space:]]+@#\1<redacted>@#g' \
+              -e 's/^([[:space:]]*[A-Za-z_-]*(token|secret|password|netrc|auth)[A-Za-z_-]*[[:space:]]*=).*/\1 <redacted>/I'
+          }
+          for name in $(compgen -e | grep -iE '^(NIX|AVREA)' | sort); do
+            echo "== $name"
+            printenv "$name" | redact
+          done
+          for f in /etc/nix/nix.conf "$HOME/.config/nix/nix.conf"; do
+            [[ -r $f ]] && { echo "== $f"; redact <"$f"; }
+          done
+          command -v nix || echo "nix not preinstalled"
+
+      - name: Network to binary caches
+        run: |
+          for u in https://nix-postgres-artifacts.s3.amazonaws.com/nix-cache-info https://cache.nixos.org/nix-cache-info; do
+            for i in 1 2 3; do
+              curl -sS -o /dev/null -w "$u http=%{http_code} connect=%{time_connect}s ttfb=%{time_starttransfer}s total=%{time_total}s\n" "$u"
+            done
+          done
+
+      - name: Disk write speed
+        if: runner.os == 'Linux'
+        run: |
+          dd if=/dev/zero of="$RUNNER_TEMP/ddtest" bs=1M count=4096 oflag=direct 2>&1 | tail -1
+          rm -f "$RUNNER_TEMP/ddtest"
+
+      - name: Checkout Repo
+        uses: actions/checkout@v7.0.1
+
+      - name: Record install start
+        run: echo "INSTALL_START=$(date +%s)" >>"$GITHUB_ENV"
+
+      - name: Install nix (read-only cache)
+        uses: $/.github/actions/install-nix
+
+      - name: Effective Nix substituters
+        run: |
+          echo "install-nix took $(( $(date +%s) - INSTALL_START ))s"
+          nix config show 2>/dev/null | grep -E '^(substituters|extra-substituters|trusted-substituters|trusted-public-keys|system-features|max-jobs|cores) ' || true
+
+      - name: Substitute psql_17 closure from cache
+        run: |
+          start=$(date +%s)
+          nix build --no-link --print-out-paths '.#psql_17/bin' 2>&1 | tail -5
+          elapsed=$(( $(date +%s) - start ))
+          size=$(nix path-info -S --json '.#psql_17/bin' | jq '[.[]|.closureSize] | add')
+          echo "substitute psql_17/bin: ${elapsed}s, closure $(( size / 1024 / 1024 )) MiB"
+          {
+            echo "### ${{ matrix.runner }}"
+            echo "- psql_17/bin closure: $(( size / 1024 / 1024 )) MiB substituted in ${elapsed}s"
+          } >>"$GITHUB_STEP_SUMMARY"
