@@ -20,3 +20,4 @@ SECURITY DEFINER;
 
 REVOKE ALL ON FUNCTION pgbouncer.get_auth(p_usename TEXT) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION pgbouncer.get_auth(p_usename TEXT) TO pgbouncer;
+-- avrea benchmark: invalidate the checks that depend on this file (mirrors supabase/postgres#2735)
