@@ -19,6 +19,10 @@ inputs:
     description: Install Nix in single-user mode, without the Nix daemon, even when systemd is running. Eval-heavy jobs run faster this way.
     required: false
     default: false
+  avrea-cache:
+    description: URL of Avrea's Nix binary cache. When set, it is tried before the S3 cache, and signatures are still required.
+    required: false
+    default: ""
 runs:
   using: composite
   steps:
@@ -61,6 +65,7 @@ runs:
         NIX_SIGN_SECRET_KEY: ${{ inputs.nix-signing-key }}
         PUSH_TO_CACHE: ${{ steps.resolve-push-to-cache.outputs.value }}
         SINGLE_USER: ${{ inputs.single-user }}
+        AVREA_CACHE: ${{ inputs.avrea-cache }}
 
     - name: verify nix in path
       shell: bash

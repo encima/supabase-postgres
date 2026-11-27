@@ -1,0 +1,106 @@
+name: Avrea Nix cache bench
+
+# One representative check (the pg_repack NixOS VM test), measured on fresh runners
+# with the S3 binary cache only and with Avrea's runner-local cache in front of S3.
+# The warm job fills Avrea's cache with the test's inputs but never runs or pushes the
+# test itself, so every measured job still has to run the VM test.
+
+on:
+  push:
+    branches:
+      - avrea-cache-bench
+    paths:
+      - .github/workflows/cache-bench.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # Avrea injects NIX_CONFIG with its cache marked ?trusted=1 (no signature checks).
+  # Blank it so only nix.conf decides which caches are used and signatures stay required.
+  NIX_CONFIG: ""
+  CHECK: ext-pg_repack
+  AVREA_CACHE: http://cache.avrea.com:8290/nix-build/cache
+
+jobs:
+  warm:
+    name: warm ${{ matrix.system }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: aarch64-linux, runner: avrea-ubuntu-24.04-arm-8-vcpu }
+          - { system: x86_64-linux, runner: avrea-ubuntu-24.04-8-vcpu }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Install nix (S3 only)
+        uses: $/.github/actions/install-nix
+      - name: Avrea cache info
+        run: curl -sS --max-time 10 "$AVREA_CACHE/nix-cache-info" || echo "nix-cache-info not reachable"
+      - name: Download the check's inputs from S3
+        env:
+          SYSTEM: ${{ matrix.system }}
+        run: |
+          drv=$(nix eval --raw ".#checks.$SYSTEM.$CHECK.drvPath")
+          echo "$drv"
+          nix-store -q --references "$drv" | grep '\.drv$' >input-drvs.txt
+          xargs nix-store --realise <input-drvs.txt >input-outs.txt
+          echo "input outputs: $(wc -l <input-outs.txt)"
+      - name: Push the inputs' closure to Avrea's cache
+        run: |
+          start=$(date +%s)
+          xargs nix copy --to "$AVREA_CACHE?compression=zstd" <input-outs.txt
+          echo "pushed in $(( $(date +%s) - start ))s"
+
+  measure:
+    name: ${{ matrix.mode }} ${{ matrix.system }} ${{ matrix.rep }}
+    needs: warm
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [aarch64-linux, x86_64-linux]
+        mode: [s3-only, avrea-cache]
+        rep: [1, 2, 3]
+    runs-on: ${{ matrix.system == 'aarch64-linux' && 'avrea-ubuntu-24.04-arm-8-vcpu' || 'avrea-ubuntu-24.04-8-vcpu' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Install nix
+        uses: $/.github/actions/install-nix
+        with:
+          avrea-cache: ${{ matrix.mode == 'avrea-cache' && env.AVREA_CACHE || '' }}
+      - name: Substituters in use
+        run: nix config show | grep -E '^(substituters|trusted-public-keys|require-sigs) '
+      - name: Evaluate
+        env:
+          SYSTEM: ${{ matrix.system }}
+        run: |
+          start=$(date +%s.%N)
+          drv=$(nix eval --raw ".#checks.$SYSTEM.$CHECK.drvPath")
+          echo "DRV=$drv" >>"$GITHUB_ENV"
+          echo "EVAL_S=$(awk -v s="$start" -v e="$(date +%s.%N)" 'BEGIN{printf "%.1f", e-s}')" >>"$GITHUB_ENV"
+      - name: Fetch inputs
+        run: |
+          start=$(date +%s.%N)
+          nix-store -q --references "$DRV" | grep '\.drv$' | xargs nix-store --realise >/dev/null 2>fetch.log
+          echo "FETCH_S=$(awk -v s="$start" -v e="$(date +%s.%N)" 'BEGIN{printf "%.1f", e-s}')" >>"$GITHUB_ENV"
+          grep -m1 'will be fetched' fetch.log || true
+      - name: Run the VM test
+        run: |
+          start=$(date +%s.%N)
+          nix build --no-link -L "$DRV^*" 2>test.log
+          echo "TEST_S=$(awk -v s="$start" -v e="$(date +%s.%N)" 'BEGIN{printf "%.1f", e-s}')" >>"$GITHUB_ENV"
+      - name: Result
+        env:
+          SYSTEM: ${{ matrix.system }}
+          MODE: ${{ matrix.mode }}
+          REP: ${{ matrix.rep }}
+        run: |
+          from() { grep -c "copying path .* from '$1" fetch.log || true; }
+          dl=$(grep -oE 'will be fetched \([0-9.]+ [KMG]iB download' fetch.log | head -1 | grep -oE '[0-9.]+ [KMG]iB' || echo '?')
+          line="BENCH system=$SYSTEM mode=$MODE rep=$REP eval_s=$EVAL_S fetch_s=$FETCH_S test_s=$TEST_S from_avrea=$(from http://cache.avrea.com) from_s3=$(from https://nix-postgres-artifacts) from_nixos=$(from https://cache.nixos.org) built=$(grep -c "^building '" fetch.log || true) download='$dl'"
+          echo "$line"
+          echo "$line" >>"$GITHUB_STEP_SUMMARY"

@@ -8,6 +8,9 @@ workflows:
         - 'aws-actions/configure-aws-credentials@v6.3.0'
         - 'slackapi/slack-github-action@v4.0.0'
         - 'softprops/action-gh-release@v3.0.4'
+    '.github/workflows/cache-bench.yml':
+        - 'actions/checkout@v7.0.1'
+        - 'aws-actions/configure-aws-credentials@v6.3.0'
     '.github/workflows/check-extension-versions.yml':
         - 'actions/checkout@v7.0.1'
         - 'aws-actions/configure-aws-credentials@v6.3.0'

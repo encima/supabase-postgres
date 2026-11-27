@@ -30,10 +30,16 @@ maybesudo mkdir -p "$nixconfdir"
 cat >"$tmpdir/nix.conf" <<-EOF
 	always-allow-substitutes = true
 	extra-experimental-features = flakes nix-command
-	extra-substituters = https://nix-postgres-artifacts.s3.amazonaws.com
+	extra-substituters = https://nix-postgres-artifacts.s3.amazonaws.com${AVREA_CACHE:+?priority=35}
 	extra-trusted-public-keys = nix-postgres-artifacts:dGZlQOvKcNEjvT7QEAJbcV6b6uk7VF/hWMjhYleiaLI=
 	max-jobs = 5
 EOF
+
+if [[ -n ${AVREA_CACHE:-} ]]; then
+	# Avrea's runner-local cache goes first (lower number wins), S3 second (35), cache.nixos.org last (40).
+	# No ?trusted=1: every path must carry a signature from a key in trusted-public-keys.
+	echo "extra-substituters = ${AVREA_CACHE}?priority=30" >>"$tmpdir/nix.conf"
+fi
 
 if [[ -e /dev/kvm ]]; then
 	sudo chown runner /dev/kvm
