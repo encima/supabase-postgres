@@ -11,6 +11,8 @@ on:
       - avrea-trial
     paths:
       - .github/workflows/runner-probe.yml
+      - .github/workflows/actions.lock
+      - .github/actions/install-nix/**
   workflow_dispatch:
 
 permissions:
